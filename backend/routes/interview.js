@@ -86,6 +86,7 @@ router.post('/answer', authenticate, async (req, res) => {
     if (!session) return res.status(404).json({ error: 'Session not found' });
 
     const question = session.questions[question_index];
+    if (!question || !Number.isInteger(question_index)) return res.status(400).json({ error: 'Invalid question index' });
     const evaluation = session.panel_mode && question.panelist
       ? await evaluatePanelAnswer({ question, transcript, questionType: question.type, language: session.language })
       : await evaluateAnswer({ question, transcript, questionType: question.type, language: session.language });
@@ -101,7 +102,7 @@ router.post('/answer', authenticate, async (req, res) => {
     }];
 
     await supabase.from('interview_sessions')
-      .update({ answers: updatedAnswers }).eq('id', session_id);
+      .update({ answers: updatedAnswers }).eq('id', session_id).eq('candidate_id', req.user.id);
 
     res.json({ evaluation, followup_question: followup });
   } catch (err) {
@@ -117,14 +118,15 @@ router.post('/answer/audio', authenticate, upload.single('audio'), async (req, r
   try {
     const { session_id, question_index, language = 'en' } = req.body;
 
-    const transcript = await transcribeAudio(req.file.buffer, language);
-
     const { data: session } = await supabase.from('interview_sessions')
-      .select('*').eq('id', session_id).single();
+      .select('*').eq('id', session_id).eq('candidate_id', req.user.id).single();
 
     if (!session) return res.status(404).json({ error: 'Session not found' });
 
+    if (!req.file) return res.status(400).json({ error: 'Audio file required' });
     const question = session.questions[Number(question_index)];
+    if (!question || !Number.isInteger(Number(question_index))) return res.status(400).json({ error: 'Invalid question index' });
+    const transcript = await transcribeAudio(req.file.buffer, language);
     const evaluation = session.panel_mode && question.panelist
       ? await evaluatePanelAnswer({ question, transcript, questionType: question.type, language: session.language })
       : await evaluateAnswer({ question, transcript, questionType: question.type, language: session.language });
@@ -139,7 +141,7 @@ router.post('/answer/audio', authenticate, upload.single('audio'), async (req, r
     }];
 
     await supabase.from('interview_sessions')
-      .update({ answers: updatedAnswers }).eq('id', session_id);
+      .update({ answers: updatedAnswers }).eq('id', session_id).eq('candidate_id', req.user.id);
 
     res.json({ transcript, evaluation, followup_question: followup });
   } catch (err) {
@@ -155,7 +157,7 @@ router.post('/integrity', authenticate, async (req, res) => {
   try {
     const { session_id, event_type, duration } = req.body;
     const { data: session } = await supabase.from('interview_sessions')
-      .select('integrity_events').eq('id', session_id).single();
+      .select('integrity_events').eq('id', session_id).eq('candidate_id', req.user.id).single();
 
     if (!session) return res.status(404).json({ error: 'Session not found' });
 
@@ -164,7 +166,7 @@ router.post('/integrity', authenticate, async (req, res) => {
     }];
 
     await supabase.from('interview_sessions')
-      .update({ integrity_events: events }).eq('id', session_id);
+      .update({ integrity_events: events }).eq('id', session_id).eq('candidate_id', req.user.id);
 
     res.json({ logged: true });
   } catch (err) {
@@ -179,7 +181,7 @@ router.post('/end', authenticate, async (req, res) => {
     const { session_id } = req.body;
 
     const { data: session } = await supabase.from('interview_sessions')
-      .select('*, job_postings(title)').eq('id', session_id).single();
+      .select('*, job_postings(title)').eq('id', session_id).eq('candidate_id', req.user.id).single();
 
     if (!session) return res.status(404).json({ error: 'Session not found' });
 
@@ -205,7 +207,7 @@ router.post('/end', authenticate, async (req, res) => {
       integrity_score: report.integrity_score,
       ended_at: new Date(),
       duration_seconds: duration
-    }).eq('id', session_id);
+    }).eq('id', session_id).eq('candidate_id', req.user.id);
 
     res.json({ report, session_id });
   } catch (err) {
@@ -220,7 +222,7 @@ router.post('/end', authenticate, async (req, res) => {
 router.get('/report/:id', authenticate, async (req, res) => {
   try {
     const { data } = await supabase.from('interview_sessions')
-      .select('*, job_postings(title, company)').eq('id', req.params.id).single();
+      .select('*, job_postings(title, company)').eq('id', req.params.id).eq('candidate_id', req.user.id).single();
 
     if (!data) return res.status(404).json({ error: 'Report not found' });
 

@@ -8,6 +8,11 @@ export function getSocket() {
   if (!socket) {
     socket = io(SOCKET_URL, {
       autoConnect: false,
+      auth: callback => {
+        let token = null
+        try { token = JSON.parse(localStorage.getItem('careerbridge-auth') || 'null')?.state?.token } catch {}
+        callback({ token })
+      },
       transports: ['websocket', 'polling'],
     })
   }
@@ -19,7 +24,6 @@ export function connectSocket(userId) {
   if (!s.connected) {
     s.connect()
   }
-  s.emit('join_user', userId)
   return s
 }
 

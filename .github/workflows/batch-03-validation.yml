@@ -1,0 +1,17 @@
+name: Interview ownership regression
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test backend/tests/interview-ownership.test.cjs backend/tests/socket-ownership.test.cjs
+      - run: node --check backend/routes/interview.js
+      - run: node --check backend/server.js
+      - run: node --check frontend/src/services/socket.js

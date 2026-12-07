@@ -66,31 +66,48 @@ app.use('/api/github', require('./routes/github'));
 app.use('/api/messages', require('./routes/messages'));
 app.use('/api/notifications', require('./routes/notifications'));
 
-// Socket.io: Real-time interview events + messaging
+// Authenticate the socket before it can join any private room.
+const jwt = require('jsonwebtoken');
+const { getUserProfile } = require('./services/authService');
+const supabase = require('./db/supabase');
+io.use(async (socket, next) => {
+  try {
+    const token = socket.handshake.auth?.token;
+    if (typeof token !== 'string' || !process.env.JWT_SECRET) return next(new Error('Authentication required'));
+    const { userId } = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    const user = await getUserProfile(userId);
+    if (!user || user.id !== userId) return next(new Error('Authentication required'));
+    socket.data.userId = user.id;
+    next();
+  } catch { next(new Error('Authentication required')); }
+});
+
 io.on('connection', (socket) => {
-  socket.on('join_interview', (sessionId) => {
-    socket.join(sessionId);
+  socket.join(`user_${socket.data.userId}`);
+  // Interview ownership is verified on each join and event.
+  const owned = async (id) => {
+    if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) return false;
+    try {
+      const { data, error } = await supabase.from('interview_sessions').select('id')
+        .eq('id', id).eq('candidate_id', socket.data.userId).maybeSingle();
+      return !error && !!data;
+    } catch { return false; }
+  };
+  const room = id => `interview_${id}`;
+  socket.on('join_interview', async id => {
+    if (await owned(id)) socket.join(room(id));
   });
-
-  // Messaging: user joins their own room to receive messages
-  socket.on('join_user', (userId) => {
-    socket.join(`user_${userId}`);
+  const handle = (event, callback) => socket.on(event, async data => {
+    if (data && await owned(data.sessionId)) callback(data, room(data.sessionId));
   });
-
-  socket.on('eye_drift', (data) => {
-    io.to(data.sessionId).emit('integrity_event', {
-      type: 'eye_drift', timestamp: Date.now(), duration: data.duration
-    });
+  handle('eye_drift', (data, target) => {
+    io.to(target).emit('integrity_event', {type: 'eye_drift', timestamp: Date.now(), duration: data.duration});
   });
-
-  socket.on('tab_switch', (data) => {
-    io.to(data.sessionId).emit('integrity_event', {
-      type: 'tab_switch', timestamp: Date.now()
-    });
+  handle('tab_switch', (_data, target) => {
+    io.to(target).emit('integrity_event', {type: 'tab_switch', timestamp: Date.now()});
   });
-
-  socket.on('answer_submitted', (data) => io.to(data.sessionId).emit('processing', true));
-  socket.on('evaluation_done', (data) => io.to(data.sessionId).emit('next_question', data));
+  handle('answer_submitted', (_data, target) => io.to(target).emit('processing', true));
+  handle('evaluation_done', (data, target) => io.to(target).emit('next_question', data));
 });
 
 app.set('io', io);

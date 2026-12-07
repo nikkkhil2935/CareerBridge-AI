@@ -1,0 +1,26 @@
+const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');
+const src=fs.readFileSync('backend/server.js','utf8');
+const start=src.indexOf('// Authenticate the socket'),end=src.indexOf("app.set('io', io);",start);
+assert.ok(start>=0&&end>start);
+test('socket derives user room from verified token and refuses foreign interview events',async()=>{
+ let middleware,connect;const emitted=[];
+ const io={use(fn){middleware=fn},on(event,fn){connect=fn},to(room){return {emit(event){emitted.push([room,event])}}}};
+ const owner='12345678-1234-1234-1234-123456789abc';
+ const foreign='87654321-1234-1234-1234-123456789abc';
+ const db={from(){const f={};return {select(){return this},eq(k,v){f[k]=v;return this},maybeSingle(){return Promise.resolve({data:f.id===owner&&f.candidate_id==='alice'?{id:owner}:null})}}}};
+ vm.runInNewContext(src.slice(start,end),{io,process:{env:{JWT_SECRET:'test-only'}},Date,require(name){if(name==='jsonwebtoken')return {verify(token){if(token!=='valid')throw Error('invalid');return {userId:'alice'}}};if(name.includes('authService'))return {getUserProfile:async()=>({id:'alice'})};return db;}});
+ const handlers=new Map(),rooms=[];
+ const socket={handshake:{auth:{token:'valid'}},data:{},join(room){rooms.push(room)},on(event,fn){handlers.set(event,fn)}};
+ await middleware(socket,err=>assert.equal(err,undefined));
+ connect(socket);
+ assert.deepEqual(rooms,['user_alice']);
+ assert.equal(handlers.has('join_user'),false);
+ await handlers.get('join_interview')(foreign);
+ await handlers.get('eye_drift')({sessionId:foreign});
+ assert.equal(rooms.length,1);assert.equal(emitted.length,0);
+ await handlers.get('join_interview')(owner);
+ await handlers.get('eye_drift')({sessionId:owner});
+ assert.deepEqual(rooms,['user_alice','interview_'+owner]);
+ assert.deepEqual(emitted,[['interview_'+owner,'integrity_event']]);
+ await middleware({handshake:{auth:{token:'invalid'}},data:{}},err=>assert.ok(err));
+});

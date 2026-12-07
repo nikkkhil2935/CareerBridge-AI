@@ -79,6 +79,7 @@ router.post('/start', authenticate, async (req, res) => {
 router.post('/answer', authenticate, async (req, res) => {
   try {
     const { session_id, question_index, transcript } = req.body;
+    if (typeof transcript !== 'string' || !transcript.trim() || transcript.length > 50000) return res.status(400).json({ error: 'Invalid transcript' });
 
     const { data: session } = await supabase.from('interview_sessions')
       .select('*').eq('id', session_id).eq('candidate_id', req.user.id).single();
@@ -101,8 +102,9 @@ router.post('/answer', authenticate, async (req, res) => {
       timestamp: new Date().toISOString()
     }];
 
-    await supabase.from('interview_sessions')
+    const { error: writeError } = await supabase.from('interview_sessions')
       .update({ answers: updatedAnswers }).eq('id', session_id).eq('candidate_id', req.user.id);
+    if (writeError) throw writeError;
 
     res.json({ evaluation, followup_question: followup });
   } catch (err) {
@@ -140,8 +142,9 @@ router.post('/answer/audio', authenticate, upload.single('audio'), async (req, r
       followup_asked: followup, timestamp: new Date().toISOString()
     }];
 
-    await supabase.from('interview_sessions')
+    const { error: writeError } = await supabase.from('interview_sessions')
       .update({ answers: updatedAnswers }).eq('id', session_id).eq('candidate_id', req.user.id);
+    if (writeError) throw writeError;
 
     res.json({ transcript, evaluation, followup_question: followup });
   } catch (err) {
@@ -165,8 +168,9 @@ router.post('/integrity', authenticate, async (req, res) => {
       type: event_type, timestamp: new Date().toISOString(), duration: duration || null
     }];
 
-    await supabase.from('interview_sessions')
+    const { error: writeError } = await supabase.from('interview_sessions')
       .update({ integrity_events: events }).eq('id', session_id).eq('candidate_id', req.user.id);
+    if (writeError) throw writeError;
 
     res.json({ logged: true });
   } catch (err) {
@@ -200,7 +204,7 @@ router.post('/end', authenticate, async (req, res) => {
 
     const duration = Math.round((Date.now() - new Date(session.started_at)) / 1000);
 
-    await supabase.from('interview_sessions').update({
+    const { error: writeError } = await supabase.from('interview_sessions').update({
       report,
       status: 'completed',
       overall_score: report.overall_score,
@@ -209,6 +213,7 @@ router.post('/end', authenticate, async (req, res) => {
       duration_seconds: duration
     }).eq('id', session_id).eq('candidate_id', req.user.id);
 
+    if (writeError) throw writeError;
     res.json({ report, session_id });
   } catch (err) {
     console.error('Interview end error:', err);

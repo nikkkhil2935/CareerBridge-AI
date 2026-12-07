@@ -13,3 +13,5 @@ jobs:
           node-version: '22'
       - run: node --test backend/tests/interview-ownership.test.cjs
       - run: node --check backend/routes/interview.js
+      - run: node --check backend/server.js
+      - run: node --check frontend/src/services/socket.js
